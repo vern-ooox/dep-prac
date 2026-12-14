@@ -1,0 +1,372 @@
+LARAVEL CRUD + REPORTS GUIDE
+Replace YourModel, yourModels, your_models and project-name with your own names.
+
+
+==================================================
+PHASE 1: TERMINAL SETUP
+==================================================
+
+0. Check PHP first (must show 8.4)
+
+php -v
+
+If it shows 8.2, run:
+
+$env:Path = "C:\xampp84\php;" + $env:Path
+
+
+1. Create project and install essentials (one line at a time)
+
+composer create-project laravel/laravel project-name
+cd project-name
+composer require laravel/breeze --dev
+php artisan breeze:install blade --no-interaction
+npm install
+composer require barryvdh/laravel-dompdf
+
+
+2. Generate files
+
+php artisan make:model YourModel -m
+php artisan make:controller YourModelController --resource
+php artisan make:controller ReportController
+php artisan make:seeder YourModelSeeder
+php artisan make:view items.index
+php artisan make:view items.create
+php artisan make:view items.edit
+php artisan make:view reports.index
+php artisan make:view reports.pdf
+
+
+==================================================
+PHASE 2: DATABASE
+==================================================
+
+3. Start MySQL (C:\xampp84), create the database in phpMyAdmin, then edit .env
+Change sqlite to mysql and remove the # in front of the DB lines.
+
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=your_database_name
+DB_USERNAME=root
+DB_PASSWORD=
+
+
+4. Migration (database/migrations/..._create_your_models_table.php)
+
+public function up(): void {
+    Schema::create('your_models', function (Blueprint $table) {
+        $table->id();
+        $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+        $table->string('name');
+        $table->decimal('price', 8, 2);
+        $table->string('status');
+        $table->text('description')->nullable();
+        $table->timestamps();
+    });
+}
+
+
+5. Seeder (database/seeders/YourModelSeeder.php)
+
+public function run(): void {
+    $user = \App\Models\User::first() ?? \App\Models\User::factory()->create();
+    for ($i = 1; $i <= 8; $i++) {
+        $user->yourModels()->create([
+            'name' => "Item $i",
+            'price' => 100 * $i,
+            'status' => $i % 2 == 0 ? 'Available' : 'Unavailable',
+            'description' => 'Sample description.',
+        ]);
+    }
+}
+
+In database/seeders/DatabaseSeeder.php, add this at the END of run():
+
+$this->call(YourModelSeeder::class);
+
+
+==================================================
+PHASE 3: BACKEND
+==================================================
+
+6. Model (app/Models/YourModel.php), inside the class
+
+protected $fillable = ['user_id', 'name', 'price', 'status', 'description'];
+
+public function user() {
+    return $this->belongsTo(User::class);
+}
+
+User model (app/Models/User.php), inside the class
+
+public function yourModels() {
+    return $this->hasMany(YourModel::class);
+}
+
+
+7. Run migrations and seed
+
+php artisan migrate:fresh --seed
+
+Test login: test@example.com / password
+
+
+8. Routes (routes/web.php)
+
+Add at the top:
+
+use App\Http\Controllers\YourModelController;
+use App\Http\Controllers\ReportController;
+
+Add above the line: require __DIR__.'/auth.php';   (do not delete that line)
+
+Route::middleware(['auth'])->group(function () {
+    Route::resource('items', YourModelController::class)->except('show');
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/pdf', [ReportController::class, 'exportPdf'])->name('reports.pdf');
+});
+
+
+9. CRUD Controller (app/Http/Controllers/YourModelController.php)
+Replace the whole file.
+
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\YourModel;
+use Illuminate\Http\Request;
+
+class YourModelController extends Controller
+{
+    private function rules(): array
+    {
+        return [
+            'name' => 'required|string|max:255',
+            'price' => 'required|numeric|min:0',
+            'status' => 'required|in:Available,Unavailable',
+            'description' => 'nullable|string',
+        ];
+    }
+
+    public function index()
+    {
+        $items = YourModel::latest()->get();
+        return view('items.index', compact('items'));
+    }
+
+    public function create()
+    {
+        return view('items.create');
+    }
+
+    public function store(Request $request)
+    {
+        auth()->user()->yourModels()->create($request->validate($this->rules()));
+        return redirect()->route('items.index')->with('success', 'Created!');
+    }
+
+    public function edit(string $id)
+    {
+        $item = YourModel::findOrFail($id);
+        return view('items.edit', compact('item'));
+    }
+
+    public function update(Request $request, string $id)
+    {
+        YourModel::findOrFail($id)->update($request->validate($this->rules()));
+        return redirect()->route('items.index')->with('success', 'Updated!');
+    }
+
+    public function destroy(string $id)
+    {
+        YourModel::findOrFail($id)->delete();
+        return redirect()->route('items.index')->with('success', 'Deleted!');
+    }
+}
+
+
+10. Report Controller (app/Http/Controllers/ReportController.php)
+Replace the whole file.
+
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\YourModel;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
+
+class ReportController extends Controller
+{
+    public function index(Request $request)
+    {
+        $query = YourModel::query();
+        if ($request->filled('status')) $query->where('status', $request->status);
+        $items = $query->latest()->get();
+        return view('reports.index', compact('items'));
+    }
+
+    public function exportPdf(Request $request)
+    {
+        $query = YourModel::query();
+        if ($request->filled('status')) $query->where('status', $request->status);
+        $items = $query->get();
+        return Pdf::loadView('reports.pdf', compact('items'))->download('report.pdf');
+    }
+}
+
+
+==================================================
+PHASE 4: VIEWS (replace each whole file)
+==================================================
+
+11. resources/views/items/index.blade.php
+
+<x-app-layout>
+<div class="p-6 max-w-4xl mx-auto">
+    @if (session('success'))
+        <p class="text-green-600 mb-4">{{ session('success') }}</p>
+    @endif
+    <div class="flex justify-between mb-4">
+        <a href="{{ route('items.create') }}" class="bg-blue-600 text-white px-4 py-2 rounded">Add Item</a>
+        <a href="{{ route('reports.index') }}" class="bg-gray-600 text-white px-4 py-2 rounded">Reports</a>
+    </div>
+    <table class="w-full bg-white border-collapse shadow rounded">
+        <thead class="bg-gray-100">
+            <tr>
+                <th class="p-3 text-left border-b">Name</th>
+                <th class="p-3 text-left border-b">Price</th>
+                <th class="p-3 text-left border-b">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach ($items as $item)
+            <tr>
+                <td class="p-3 border-b">{{ $item->name }}</td>
+                <td class="p-3 border-b">{{ $item->price }}</td>
+                <td class="p-3 border-b flex gap-3">
+                    <a href="{{ route('items.edit', $item->id) }}" class="text-blue-600">Edit</a>
+                    <form action="{{ route('items.destroy', $item->id) }}" method="POST">
+                        @csrf @method('DELETE')
+                        <button class="text-red-600" onclick="return confirm('Delete?')">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            @endforeach
+        </tbody>
+    </table>
+</div>
+</x-app-layout>
+
+
+12. resources/views/items/create.blade.php
+
+<x-app-layout>
+<div class="p-6 max-w-lg mx-auto bg-white shadow rounded mt-6">
+    <h2 class="text-xl font-bold mb-4">Add New Item</h2>
+    @if ($errors->any())
+        <p class="text-red-600 mb-3">{{ $errors->first() }}</p>
+    @endif
+    <form action="{{ route('items.store') }}" method="POST">
+        @csrf
+        <input type="text" name="name" value="{{ old('name') }}" placeholder="Name" class="w-full border p-2 mb-3 rounded" required>
+        <input type="number" step="0.01" name="price" value="{{ old('price') }}" placeholder="Price" class="w-full border p-2 mb-3 rounded" required>
+        <select name="status" class="w-full border p-2 mb-3 rounded">
+            <option value="Available">Available</option>
+            <option value="Unavailable">Unavailable</option>
+        </select>
+        <textarea name="description" placeholder="Description" class="w-full border p-2 mb-3 rounded">{{ old('description') }}</textarea>
+        <button type="submit" class="bg-green-600 text-white px-4 py-2 rounded">Save</button>
+    </form>
+</div>
+</x-app-layout>
+
+
+13. resources/views/items/edit.blade.php
+
+<x-app-layout>
+<div class="p-6 max-w-lg mx-auto bg-white shadow rounded mt-6">
+    <h2 class="text-xl font-bold mb-4">Edit Item</h2>
+    @if ($errors->any())
+        <p class="text-red-600 mb-3">{{ $errors->first() }}</p>
+    @endif
+    <form action="{{ route('items.update', $item->id) }}" method="POST">
+        @csrf @method('PUT')
+        <input type="text" name="name" value="{{ old('name', $item->name) }}" class="w-full border p-2 mb-3 rounded" required>
+        <input type="number" step="0.01" name="price" value="{{ old('price', $item->price) }}" class="w-full border p-2 mb-3 rounded" required>
+        <select name="status" class="w-full border p-2 mb-3 rounded">
+            <option value="Available" @selected(old('status', $item->status) == 'Available')>Available</option>
+            <option value="Unavailable" @selected(old('status', $item->status) == 'Unavailable')>Unavailable</option>
+        </select>
+        <textarea name="description" class="w-full border p-2 mb-3 rounded">{{ old('description', $item->description) }}</textarea>
+        <button type="submit" class="bg-green-600 text-white px-4 py-2 rounded">Update</button>
+    </form>
+</div>
+</x-app-layout>
+
+
+14. resources/views/reports/index.blade.php
+
+<x-app-layout>
+<div class="p-6 max-w-4xl mx-auto">
+    <h2 class="text-xl font-bold mb-4">Reports</h2>
+
+    <form method="GET" action="{{ route('reports.index') }}" class="flex gap-2 mb-4">
+        <select name="status" class="border p-2 rounded">
+            <option value="">All Status</option>
+            <option value="Available" @selected(request('status') == 'Available')>Available</option>
+            <option value="Unavailable" @selected(request('status') == 'Unavailable')>Unavailable</option>
+        </select>
+        <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded">Filter</button>
+    </form>
+
+    <a href="{{ route('reports.pdf', request()->query()) }}" class="bg-red-600 text-white px-4 py-2 rounded inline-block mb-4">Download PDF</a>
+
+    <table class="w-full bg-white border-collapse shadow rounded">
+        <thead class="bg-gray-100">
+            <tr>
+                <th class="p-3 text-left border-b">Name</th>
+                <th class="p-3 text-left border-b">Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach ($items as $item)
+            <tr>
+                <td class="p-3 border-b">{{ $item->name }}</td>
+                <td class="p-3 border-b">{{ $item->status }}</td>
+            </tr>
+            @endforeach
+        </tbody>
+    </table>
+</div>
+</x-app-layout>
+
+
+15. resources/views/reports/pdf.blade.php
+
+<html><body>
+    <h2>Report</h2>
+    <table border="1" width="100%">
+        @foreach ($items as $item)
+        <tr><td>{{ $item->name }}</td><td>{{ $item->status }}</td></tr>
+        @endforeach
+    </table>
+</body></html>
+
+
+==================================================
+PHASE 5: TEST
+==================================================
+
+16. Run it (two terminals)
+
+Terminal 1:
+php artisan serve
+
+Terminal 2:
+npm run dev
+
+Open http://127.0.0.1:8000, log in, then go to http://127.0.0.1:8000/items
